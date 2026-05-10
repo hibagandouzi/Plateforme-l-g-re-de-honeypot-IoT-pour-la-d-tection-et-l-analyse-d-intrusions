@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SOC IoT — Honeypot Dashboard</title>
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&family=Rajdhani:wght@400;500;600&display=swap" rel="stylesheet">
+
+<style>
+:root {
+  --bg:#060a10;--bg2:#0b1120;--bg3:#0f1830;
+  --accent:#00f5d4;--accent2:#00b8ff;
+  --critical:#ff2d55;--high:#ff6b35;--medium:#ffd60a;--low:#30d158;--unknown:#636e7b;
+  --text:#c8d6e5;--text-dim:#4a5568;
+  --action:#a78bfa;--action-bg:rgba(167,139,250,0.12);--action-border:rgba(167,139,250,0.35);
+  --security:#38bdf8;--security-bg:rgba(56,189,248,0.1);--security-border:rgba(56,189,248,0.3);
+  --font-mono:'Share Tech Mono',monospace;
+  --font-hud:'Orbitron',monospace;
+  --font-body:'Rajdhani',sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  min-height: 100vh;
+  overflow-x: hidden;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(0,184,255,0.07) 0%, transparent 60%),
+    linear-gradient(180deg, rgba(0,245,212,0.02) 0%, transparent 100%);
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg, transparent, transparent 2px,
+    rgba(0,0,0,0.15) 2px, rgba(0,0,0,0.15) 4px
+  );
+  pointer-events: none;
+  z-index: 9999;
+}
+
+/* ── HEADER ── */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 28px;
+  background: linear-gradient(90deg, var(--bg2) 0%, rgba(11,17,32,0.95) 100%);
+  border-bottom: 1px solid rgba(0,245,212,0.15);
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  backdrop-filter: blur(10px);
+}
+.header-left { display: flex; align-items: center; gap: 14px; }
+.header-icon {
+  width: 38px; height: 38px;
+  background: linear-gradient(135deg, var(--critical), #ff6b35);
+  border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 18px;
+  box-shadow: 0 0 18px rgba(255,45,85,0.5);
+  animation: pulse-icon 3s ease-in-out infinite;
+}
+@keyframes pulse-icon {
+  0%,100% { box-shadow: 0 0 18px rgba(255,45,85,0.5); }
+  50%      { box-shadow: 0 0 32px rgba(255,45,85,0.9); }
+}
+.header-title {
+  font-family: var(--font-hud);
+  font-size: 15px; font-weight: 700;
+  letter-spacing: 3px; color: var(--accent);
+  text-transform: uppercase;
+}
+.header-sub {
+  font-family: var(--font-mono);
+  font-size: 10px; color: var(--text-dim); letter-spacing: 2px;
+}
+.header-right { display: flex; align-items: center; gap: 20px; }
+.status-pill {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 14px;
+  background: rgba(48,209,88,0.1);
+  border: 1px solid rgba(48,209,88,0.3);
+  border-radius: 20px;
+  font-family: var(--font-mono); font-size: 11px;
+  color: var(--low); letter-spacing: 2px;
+}
+.status-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--low); box-shadow: 0 0 8px var(--low);
+  animation: blink 1.2s ease-in-out infinite;
+}
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+.header-clock {
+  font-family: var(--font-mono); font-size: 13px;
+  color: var(--accent2); letter-spacing: 1px;
+}
+
+/* ── LAYOUT ── */
+.main { padding: 20px 24px; display: flex; flex-direction: column; gap: 20px; }
+
+/* ── STAT BAR ── */
+.stat-bar { display: grid; grid-template-columns: repeat(5,1fr); gap: 12px; }
+.stat-card {
+  background: var(--bg2);
+  border: 1px solid rgba(255,255,255,0.05);
+  border-radius: 12px; padding: 16px 20px;
+  position: relative; overflow: hidden;
+  transition: border-color .3s, transform .2s;
+}
+.stat-card::before {
+  content: ''; position: absolute;
+  top: 0; left: 0; right: 0; height: 2px;
+  border-radius: 2px 2px 0 0;
+}
+.stat-card.total::before    { background: linear-gradient(90deg, var(--accent2), var(--accent)); }
+.stat-card.critical::before { background: var(--critical); }
+.stat-card.high::before     { background: var(--high); }
+.stat-card.medium::before   { background: var(--medium); }
+.stat-card.low::before      { background: var(--low); }
+.stat-card:hover { border-color: rgba(0,245,212,0.2); transform: translateY(-2px); }
+.stat-label {
+  font-family: var(--font-hud); font-size: 9px;
+  letter-spacing: 2px; color: var(--text-dim);
+  text-transform: uppercase; margin-bottom: 8px;
+}
+.stat-value { font-family: var(--font-hud); font-size: 28px; font-weight: 900; line-height: 1; }
+.stat-card.total .stat-value    { color: var(--accent); }
+.stat-card.critical .stat-value { color: var(--critical); }
+.stat-card.high .stat-value     { color: var(--high); }
+.stat-card.medium .stat-value   { color: var(--medium); }
+.stat-card.low .stat-value      { color: var(--low); }
+.stat-icon { position: absolute; right: 16px; bottom: 12px; font-size: 28px; opacity: 0.12; }
+
+/* ── MAIN GRID ── */
+.grid { display: grid; grid-template-columns: 1fr 380px; gap: 16px; }
+
+/* ── CARD ── */
+.card {
+  background: var(--bg2);
+  border: 1px solid rgba(255,255,255,0.05);
+  border-radius: 14px; overflow: hidden;
+}
+.card-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 20px;
+  border-bottom: 1px solid rgba(255,255,255,0.05);
+  background: rgba(0,0,0,0.2);
+}
+.card-title {
+  font-family: var(--font-hud); font-size: 11px; font-weight: 700;
+  letter-spacing: 3px; color: var(--accent); text-transform: uppercase;
+}
+.card-badge {
+  font-family: var(--font-mono); font-size: 10px;
+  padding: 3px 10px; border-radius: 10px;
+  background: rgba(0,245,212,0.1); color: var(--accent);
+  border: 1px solid rgba(0,245,212,0.2); letter-spacing: 1px;
+}
+
+/* ── TABS ── */
+.tabs {
+  display: flex; gap: 0;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  background: rgba(0,0,0,0.15);
+}
+.tab-btn {
+  font-family: var(--font-hud); font-size: 9px;
+  letter-spacing: 2px; padding: 10px 18px;
+  background: transparent; border: none; cursor: pointer;
+  color: var(--text-dim); border-bottom: 2px solid transparent;
+  transition: all .2s; display: flex; align-items: center; gap: 7px;
+}
+.tab-btn:hover { color: var(--text); background: rgba(255,255,255,0.03); }
+.tab-btn.active-attacks  { color: var(--critical); border-bottom-color: var(--critical); }
+.tab-btn.active-actions  { color: var(--action);   border-bottom-color: var(--action); }
+.tab-btn.active-security { color: var(--security); border-bottom-color: var(--security); }
+.tab-dot { width: 6px; height: 6px; border-radius: 50%; }
+.tab-dot.attacks  { background: var(--critical); }
+.tab-dot.actions  { background: var(--action); }
+.tab-dot.security { background: var(--security); }
+
+/* ── TAB PANELS ── */
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+
+/* ── FILTER BAR ── */
+.filter-bar {
+  display: flex; gap: 8px;
+  padding: 10px 14px; flex-wrap: wrap;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+}
+.filter-btn {
+  font-family: var(--font-hud); font-size: 9px;
+  letter-spacing: 1.5px; padding: 5px 12px;
+  border-radius: 6px; border: 1px solid rgba(255,255,255,0.1);
+  background: transparent; color: var(--text-dim);
+  cursor: pointer; transition: all .2s;
+}
+.filter-btn:hover, .filter-btn.active {
+  color: var(--accent); border-color: var(--accent);
+  background: rgba(0,245,212,0.08);
+}
+.filter-btn.active-CRITICAL { color: var(--critical); border-color: var(--critical); background: rgba(255,45,85,0.1); }
+.filter-btn.active-HIGH     { color: var(--high);     border-color: var(--high);     background: rgba(255,107,53,0.1); }
+.filter-btn.active-MEDIUM   { color: var(--medium);   border-color: var(--medium);   background: rgba(255,214,10,0.08); }
+.filter-btn.active-LOW      { color: var(--low);      border-color: var(--low);      background: rgba(48,209,88,0.08); }
+
+/* ── LOG CONTAINERS ── */
+.logs-container {
+  max-height: 480px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0,245,212,0.2) transparent;
+}
+
+/* ── ATTACK LOG ENTRY ── */
+.log-entry {
+  display: grid; grid-template-columns: auto 1fr auto;
+  gap: 12px; align-items: start;
+  padding: 12px 14px; border-radius: 10px;
+  background: rgba(0,0,0,0.25);
+  border: 1px solid transparent;
+  transition: all .2s;
+  animation: slideIn .35s ease forwards;
+  opacity: 0; transform: translateX(-10px);
+}
+@keyframes slideIn { to { opacity: 1; transform: translateX(0); } }
+.log-entry:hover { border-color: rgba(255,255,255,0.08); background: rgba(0,0,0,0.4); }
+.log-entry.CRITICAL { border-left: 3px solid var(--critical); }
+.log-entry.HIGH     { border-left: 3px solid var(--high); }
+.log-entry.MEDIUM   { border-left: 3px solid var(--medium); }
+.log-entry.LOW      { border-left: 3px solid var(--low); }
+.log-severity-badge {
+  font-family: var(--font-hud); font-size: 8px;
+  font-weight: 700; letter-spacing: 1.5px;
+  padding: 3px 8px; border-radius: 4px; white-space: nowrap;
+}
+.badge-CRITICAL { background: rgba(255,45,85,0.2);   color: var(--critical); border: 1px solid rgba(255,45,85,0.4); }
+.badge-HIGH     { background: rgba(255,107,53,0.2);  color: var(--high);     border: 1px solid rgba(255,107,53,0.4); }
+.badge-MEDIUM   { background: rgba(255,214,10,0.15); color: var(--medium);   border: 1px solid rgba(255,214,10,0.3); }
+.badge-LOW      { background: rgba(48,209,88,0.15);  color: var(--low);      border: 1px solid rgba(48,209,88,0.3); }
+.log-type { font-family: var(--font-mono); font-size: 12px; color: var(--accent); margin-bottom: 4px; letter-spacing: 1px; }
+.log-detail { font-size: 12px; color: var(--text-dim); font-family: var(--font-mono); display: flex; gap: 14px; flex-wrap: wrap; }
+.log-detail b { color: rgba(200,214,229,0.7); font-weight: 600; }
+.log-msg { margin-top: 5px; font-size: 11px; font-family: var(--font-mono); color: rgba(200,214,229,0.5); word-break: break-all; }
+.log-time-col { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); white-space: nowrap; text-align: right; }
+
+/* ── ACTION ENTRY (IP block/unblock) ── */
+.action-entry {
+  display: flex; align-items: center; gap: 12px;
+  padding: 11px 14px; border-radius: 10px;
+  background: var(--action-bg);
+  border: 1px solid var(--action-border);
+  animation: slideIn .35s ease forwards;
+  opacity: 0; transform: translateX(-10px);
+}
+.action-icon {
+  width: 32px; height: 32px; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 15px; flex-shrink: 0;
+}
+.action-icon.block   { background: rgba(255,45,85,0.15);  border: 1px solid rgba(255,45,85,0.3); }
+.action-icon.unblock { background: rgba(48,209,88,0.15);  border: 1px solid rgba(48,209,88,0.3); }
+.action-body { flex: 1; }
+.action-label { font-family: var(--font-hud); font-size: 9px; letter-spacing: 2px; margin-bottom: 3px; }
+.action-label.block   { color: #ff6b8a; }
+.action-label.unblock { color: var(--low); }
+.action-ip  { font-family: var(--font-mono); font-size: 13px; color: var(--action); }
+.action-msg { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); margin-top: 2px; word-break: break-all; }
+.action-time { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); white-space: nowrap; text-align: right; }
+
+/* ── SECURITY ALERT ENTRY ── */
+.security-entry {
+  display: flex; align-items: start; gap: 12px;
+  padding: 11px 14px; border-radius: 10px;
+  background: var(--security-bg);
+  border: 1px solid var(--security-border);
+  animation: slideIn .35s ease forwards;
+  opacity: 0; transform: translateX(-10px);
+}
+.security-icon {
+  width: 32px; height: 32px; border-radius: 8px;
+  background: rgba(56,189,248,0.15); border: 1px solid rgba(56,189,248,0.3);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 15px; flex-shrink: 0;
+}
+.security-body { flex: 1; }
+.security-label { font-family: var(--font-hud); font-size: 9px; letter-spacing: 2px; color: var(--security); margin-bottom: 3px; }
+.security-ip  { font-family: var(--font-mono); font-size: 12px; color: rgba(200,214,229,0.8); }
+.security-msg { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); margin-top: 3px; word-break: break-all; }
+.security-time { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); white-space: nowrap; text-align: right; }
+
+/* ── MINI COUNTERS ── */
+.mini-counter { font-family: var(--font-mono); font-size: 10px; padding: 3px 10px; border-radius: 10px; letter-spacing: 1px; }
+.mini-counter.action   { background: rgba(167,139,250,0.12); color: var(--action);   border: 1px solid rgba(167,139,250,0.3); }
+.mini-counter.security { background: rgba(56,189,248,0.1);  color: var(--security); border: 1px solid rgba(56,189,248,0.25); }
+
+/* ── EMPTY STATE ── */
+.empty { text-align: center; padding: 40px 20px; font-family: var(--font-mono); font-size: 13px; color: var(--text-dim); }
+.empty-icon { font-size: 32px; margin-bottom: 10px; opacity: 0.4; }
+
+/* ── RIGHT PANEL ── */
+.right-panel { display: flex; flex-direction: column; gap: 16px; }
+.ip-list {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 14px; max-height: 220px; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: rgba(0,245,212,0.2) transparent;
+}
+.ip-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px; border-radius: 8px;
+  background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.04);
+  transition: all .2s;
+}
+.ip-row:hover { background: rgba(0,0,0,0.45); border-color: rgba(0,245,212,0.1); }
+.ip-rank  { font-family: var(--font-hud); font-size: 9px; color: var(--text-dim); width: 18px; text-align: center; }
+.ip-addr  { font-family: var(--font-mono); font-size: 12px; color: var(--accent2); flex: 1; }
+.ip-bar-wrap { width: 60px; height: 4px; background: rgba(255,255,255,0.06); border-radius: 2px; overflow: hidden; }
+.ip-bar   { height: 100%; background: linear-gradient(90deg, var(--accent2), var(--accent)); border-radius: 2px; transition: width .6s ease; }
+.ip-count { font-family: var(--font-hud); font-size: 11px; color: var(--accent); min-width: 24px; text-align: right; }
+
+.type-list {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 14px; max-height: 280px; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: rgba(0,245,212,0.2) transparent;
+}
+.type-row { display: flex; align-items: center; gap: 10px; }
+.type-name { font-family: var(--font-mono); font-size: 11px; color: var(--text); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.type-bar-wrap { flex: 1; height: 5px; background: rgba(255,255,255,0.05); border-radius: 3px; overflow: hidden; }
+.type-bar { height: 100%; border-radius: 3px; transition: width .8s ease; }
+.type-bar.CRITICAL { background: linear-gradient(90deg, var(--critical), #ff6b8a); }
+.type-bar.HIGH     { background: linear-gradient(90deg, var(--high),     #ffaa35); }
+.type-bar.MEDIUM   { background: linear-gradient(90deg, var(--medium),   #ffe066); }
+.type-bar.LOW      { background: linear-gradient(90deg, var(--low),      #6dff9f); }
+.type-bar.DEF      { background: linear-gradient(90deg, var(--accent2),  var(--accent)); }
+.type-count { font-family: var(--font-hud); font-size: 11px; color: var(--text-dim); min-width: 28px; text-align: right; }
+
+/* ── TOAST ── */
+#alert-bar { position: fixed; top: 70px; right: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 1000; pointer-events: none; }
+.alert-toast {
+  background: rgba(255,45,85,0.15); border: 1px solid rgba(255,45,85,0.5);
+  backdrop-filter: blur(10px); padding: 10px 16px; border-radius: 10px;
+  font-family: var(--font-mono); font-size: 11px; color: var(--critical);
+  display: flex; align-items: center; gap: 10px;
+  animation: toastIn .3s ease forwards, toastOut .4s ease 4s forwards;
+  box-shadow: 0 4px 20px rgba(255,45,85,0.3);
+}
+@keyframes toastIn  { from{opacity:0;transform:translateX(20px)} to{opacity:1;transform:translateX(0)} }
+@keyframes toastOut { from{opacity:1;transform:translateX(0)} to{opacity:0;transform:translateX(20px)} }
+
+::-webkit-scrollbar       { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(0,245,212,0.2); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<div class="header">
+  <div class="header-left">
+    <div class="header-icon">🔥</div>
+    <div>
+      <div class="header-title">SOC IoT — Honeypot</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="status-pill"><div class="status-dot"></div>ACTIVE</div>
+    <div class="header-clock" id="clock">--:--:--</div>
+  </div>
+</div>
+
+<div id="alert-bar"></div>
+
+<div class="main">
+
+  <!-- STAT BAR -->
+  <div class="stat-bar">
+    <div class="stat-card total">
+      <div class="stat-label">Total Attacks</div>
+      <div class="stat-value" id="s-total">—</div>
+      <div class="stat-icon">🎯</div>
+    </div>
+    <div class="stat-card critical">
+      <div class="stat-label">Critical</div>
+      <div class="stat-value" id="s-critical">—</div>
+      <div class="stat-icon">💀</div>
+    </div>
+    <div class="stat-card high">
+      <div class="stat-label">High</div>
+      <div class="stat-value" id="s-high">—</div>
+      <div class="stat-icon">🔴</div>
+    </div>
+    <div class="stat-card medium">
+      <div class="stat-label">Medium</div>
+      <div class="stat-value" id="s-medium">—</div>
+      <div class="stat-icon">🟠</div>
+    </div>
+    <div class="stat-card low">
+      <div class="stat-label">Low</div>
+      <div class="stat-value" id="s-low">—</div>
+      <div class="stat-icon">🟢</div>
+    </div>
+  </div>
+
+  <!-- MAIN GRID -->
+  <div class="grid">
+
+    <!-- LEFT: TABBED CARD -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">🚨 Monitoring</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span class="mini-counter action"   id="action-count">0 actions</span>
+          <span class="mini-counter security" id="security-count">0 sys alerts</span>
+        </div>
+      </div>
+
+      <!-- TABS -->
+      <div class="tabs">
+        <button class="tab-btn active-attacks" id="tab-attacks" onclick="switchTab('attacks')">
+          <span class="tab-dot attacks"></span>
+          ATTACKS
+          <span id="tab-badge-attacks" style="font-family:var(--font-mono);font-size:9px;background:rgba(255,45,85,0.15);color:var(--critical);padding:1px 7px;border-radius:8px;border:1px solid rgba(255,45,85,0.3)">0</span>
+        </button>
+        <button class="tab-btn" id="tab-actions" onclick="switchTab('actions')">
+          <span class="tab-dot actions"></span>
+          IP BLOCKS
+          <span id="tab-badge-actions" style="font-family:var(--font-mono);font-size:9px;background:var(--action-bg);color:var(--action);padding:1px 7px;border-radius:8px;border:1px solid var(--action-border)">0</span>
+        </button>
+        <button class="tab-btn" id="tab-security" onclick="switchTab('security')">
+          <span class="tab-dot security"></span>
+          SYSTEM ALERTS
+          <span id="tab-badge-security" style="font-family:var(--font-mono);font-size:9px;background:var(--security-bg);color:var(--security);padding:1px 7px;border-radius:8px;border:1px solid var(--security-border)">0</span>
+        </button>
+      </div>
+
+      <!-- PANEL: ATTACKS -->
+      <div class="tab-panel active" id="panel-attacks">
+        <div class="filter-bar">
+          <button class="filter-btn active" id="btn-ALL"      onclick="setFilter('ALL')">ALL</button>
+          <button class="filter-btn"        id="btn-CRITICAL" onclick="setFilter('CRITICAL')">CRITICAL</button>
+          <button class="filter-btn"        id="btn-HIGH"     onclick="setFilter('HIGH')">HIGH</button>
+          <button class="filter-btn"        id="btn-MEDIUM"   onclick="setFilter('MEDIUM')">MEDIUM</button>
+          <button class="filter-btn"        id="btn-LOW"      onclick="setFilter('LOW')">LOW</button>
+          <span style="margin-left:auto;font-family:var(--font-mono);font-size:10px;color:var(--text-dim);align-self:center" id="log-count">0 events</span>
+        </div>
+        <div class="logs-container" id="logs-attacks">
+          <div class="empty"><div class="empty-icon">📡</div>Waiting for attacks…</div>
+        </div>
+      </div>
+
+      <!-- PANEL: ACTIONS -->
+      <div class="tab-panel" id="panel-actions">
+        <div class="logs-container" id="logs-actions">
+          <div class="empty"><div class="empty-icon">🛡️</div>No blocking actions</div>
+        </div>
+      </div>
+
+      <!-- PANEL: SECURITY -->
+      <div class="tab-panel" id="panel-security">
+        <div class="logs-container" id="logs-security">
+          <div class="empty"><div class="empty-icon">🔐</div>No system alerts</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT PANEL -->
+    <div class="right-panel">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">🌐 Top IPs</div>
+          <div class="card-badge" id="ip-count">0 IPs</div>
+        </div>
+        <div class="ip-list" id="ip-list">
+          <div class="empty" style="padding:20px">
+            <div class="empty-icon" style="font-size:24px">📡</div>No IP addresses
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">📊 Attack Types</div>
+        </div>
+        <div class="type-list" id="type-list">
+          <div class="empty" style="padding:20px">
+            <div class="empty-icon" style="font-size:24px">📊</div>No data
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+const API = "http://192.168.69.108:5000";
+
+// Special categories (NOT attacks)
+const ACTION_TYPES   = ["BLOCKED_IP", "UNBLOCKED_IP"];
+const SECURITY_TYPES = ["SECURITY_ALERT", "REPLAY_ATTACK"];
+
+let allAttacks  = [];
+let allActions  = [];
+let allSecurity = [];
+let activeFilter = "ALL";
+let activeTab    = "attacks";
+const MAX_LOGS   = 200;
+
+// ── Helpers ─────────────────────────────────────────────
+function escHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;")
+    .replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+function sevClass(sev) {
+  return ["CRITICAL","HIGH","MEDIUM","LOW"].includes(sev) ? sev : "LOW";
+}
+function isAction(log)   { return ACTION_TYPES.includes(log.type); }
+function isSecurity(log) { 
+  if (SECURITY_TYPES.includes(log.type)) return true;
+  const m = (log.msg || "").toLowerCase();
+  return m.includes("hmac") || m.includes("replay") ||
+         m.includes("timestamp out") || m.includes("nonce") ||
+         m.includes("invalid signature") || m.includes("tampering");
+}
+function isAttack(log)   { return !isAction(log) && !isSecurity(log); }
+
+// ── Clock ────────────────────────────────────────────────
+function updateClock() {
+  document.getElementById("clock").textContent =
+    new Date().toLocaleTimeString("en-US", { hour12: false });
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+// ── Toast (CRITICAL/HIGH attacks only) ───────────────────
+function showToast(log) {
+  if (!["CRITICAL","HIGH"].includes(log.severity)) return;
+  const bar   = document.getElementById("alert-bar");
+  const toast = document.createElement("div");
+  toast.className = "alert-toast";
+  toast.innerHTML = `<span>${log.severity === "CRITICAL" ? "💀" : "🔴"}</span>
+    <b>${log.type}</b> — ${log.ip}`;
+  bar.appendChild(toast);
+  setTimeout(() => toast.remove(), 4500);
+}
+
+// ── Tab switch ───────────────────────────────────────────
+function switchTab(tab) {
+  activeTab = tab;
+  ["attacks","actions","security"].forEach(t => {
+    document.getElementById(`panel-${t}`).classList.toggle("active", t === tab);
+    const btn = document.getElementById(`tab-${t}`);
+    btn.className = `tab-btn${t === tab ? " active-" + t : ""}`;
+  });
+}
+
+// ── Filter (attacks tab) ─────────────────────────────────
+function setFilter(f) {
+  activeFilter = f;
+  document.querySelectorAll(".filter-btn").forEach(b => {
+    b.className = "filter-btn";
+    if (b.id === `btn-${f}`) b.classList.add(f === "ALL" ? "active" : `active-${f}`);
+  });
+  renderAttacks();
+}
+
+// ── Build: attack entry ──────────────────────────────────
+function buildAttackEntry(log) {
+  const sev = sevClass(log.severity);
+  const div = document.createElement("div");
+  div.className = `log-entry ${sev}`;
+  const timeStr = log.time ? log.time.split(" ").pop() : "??:??:??";
+  const dateStr = log.time ? log.time.split(" ")[0]   : "";
+  div.innerHTML = `
+    <div><div class="log-severity-badge badge-${sev}">${sev}</div></div>
+    <div class="log-main">
+      <div class="log-type">${escHtml(log.type)}</div>
+      <div class="log-detail"><span>🌐 <b>IP</b> ${escHtml(log.ip || "—")}</span></div>
+      ${log.msg ? `<div class="log-msg">▸ ${escHtml(log.msg)}</div>` : ""}
+    </div>
+    <div class="log-time-col">
+      <div>${timeStr}</div>
+      <div style="color:var(--text-dim);font-size:9px;margin-top:3px">${dateStr}</div>
+    </div>
+  `;
+  return div;
+}
+
+// ── Build: action entry (block/unblock) ──────────────────
+function buildActionEntry(log) {
+  const isBlock = log.type === "BLOCKED_IP";
+  const div = document.createElement("div");
+  div.className = "action-entry";
+  const timeStr = log.time ? log.time.split(" ").pop() : "??:??:??";
+  const dateStr = log.time ? log.time.split(" ")[0]   : "";
+  div.innerHTML = `
+    <div class="action-icon ${isBlock ? "block" : "unblock"}">${isBlock ? "🚫" : "✅"}</div>
+    <div class="action-body">
+      <div class="action-label ${isBlock ? "block" : "unblock"}">${isBlock ? "IP BLOCKED" : "IP UNBLOCKED"}</div>
+      <div class="action-ip">${escHtml(log.ip || "—")}</div>
+      ${log.msg ? `<div class="action-msg">▸ ${escHtml(log.msg)}</div>` : ""}
+    </div>
+    <div class="action-time">
+      <div>${timeStr}</div>
+      <div style="font-size:9px;margin-top:3px;color:var(--text-dim)">${dateStr}</div>
+    </div>
+  `;
+  return div;
+}
+
+// ── Build: security alert entry ──────────────────────────
+function buildSecurityEntry(log) {
+  const isReplay = log.type === "REPLAY_ATTACK";
+  const div = document.createElement("div");
+  div.className = "security-entry";
+  const timeStr = log.time ? log.time.split(" ").pop() : "??:??:??";
+  const dateStr = log.time ? log.time.split(" ")[0]   : "";
+  div.innerHTML = `
+    <div class="security-icon">${isReplay ? "🔄" : "🔐"}</div>
+    <div class="security-body">
+      <div class="security-label">${isReplay ? "ANTI-REPLAY" : "HMAC ALERT"}</div>
+      <div class="security-ip">${escHtml(log.ip || "—")}</div>
+      ${log.msg ? `<div class="security-msg">▸ ${escHtml(log.msg)}</div>` : ""}
+    </div>
+    <div class="security-time">
+      <div>${timeStr}</div>
+      <div style="font-size:9px;margin-top:3px;color:var(--text-dim)">${dateStr}</div>
+    </div>
+  `;
+  return div;
+}
+
+// ── Render: attacks ──────────────────────────────────────
+function renderAttacks() {
+  const c = document.getElementById("logs-attacks");
+  c.innerHTML = "";
+  const filtered = activeFilter === "ALL"
+    ? allAttacks
+    : allAttacks.filter(l => sevClass(l.severity) === activeFilter);
+  document.getElementById("log-count").textContent = `${filtered.length} events`;
+  if (filtered.length === 0) {
+    c.innerHTML = `<div class="empty"><div class="empty-icon">📡</div>
+      No events${activeFilter !== "ALL" ? " for this filter" : ""}</div>`;
+    return;
+  }
+  filtered.forEach((log, i) => {
+    const el = buildAttackEntry(log);
+    el.style.animationDelay = `${Math.min(i * 20, 200)}ms`;
+    c.appendChild(el);
+  });
+}
+
+// ── Render: actions ──────────────────────────────────────
+function renderActions() {
+  const c = document.getElementById("logs-actions");
+  c.innerHTML = "";
+  document.getElementById("tab-badge-actions").textContent = allActions.length;
+  document.getElementById("action-count").textContent = `${allActions.length} actions`;
+  if (allActions.length === 0) {
+    c.innerHTML = `<div class="empty"><div class="empty-icon">🛡️</div>No blocking actions</div>`;
+    return;
+  }
+  allActions.forEach((log, i) => {
+    const el = buildActionEntry(log);
+    el.style.animationDelay = `${Math.min(i * 20, 200)}ms`;
+    c.appendChild(el);
+  });
+}
+
+// ── Render: security alerts ──────────────────────────────
+function renderSecurity() {
+  const c = document.getElementById("logs-security");
+  c.innerHTML = "";
+  document.getElementById("tab-badge-security").textContent = allSecurity.length;
+  document.getElementById("security-count").textContent = `${allSecurity.length} sys alerts`;
+  if (allSecurity.length === 0) {
+    c.innerHTML = `<div class="empty"><div class="empty-icon">🔐</div>No system alerts</div>`;
+    return;
+  }
+  allSecurity.forEach((log, i) => {
+    const el = buildSecurityEntry(log);
+    el.style.animationDelay = `${Math.min(i * 20, 200)}ms`;
+    c.appendChild(el);
+  });
+}
+
+// ── Dispatch: sort each log into the correct bucket ──────
+function dispatchLog(log) {
+  if (isSecurity(log)) {
+    allSecurity.unshift(log);
+    if (allSecurity.length > MAX_LOGS) allSecurity.pop();
+    renderSecurity();
+  } else if (isAction(log)) {
+    allActions.unshift(log);
+    if (allActions.length > MAX_LOGS) allActions.pop();
+    renderActions();
+  } else {
+    allAttacks.unshift(log);
+    if (allAttacks.length > MAX_LOGS) allAttacks.pop();
+    showToast(log);
+    document.getElementById("tab-badge-attacks").textContent = allAttacks.length;
+    renderAttacks();
+  }
+}
+
+// ── Update stats ─────────────────────────────────────────
+function updateStats(data) {
+  const s = data.severity || {};
+  document.getElementById("s-total").textContent    = data.total_attacks ?? 0;
+  document.getElementById("s-critical").textContent = s.CRITICAL ?? 0;
+  document.getElementById("s-high").textContent     = s.HIGH     ?? 0;
+  document.getElementById("s-medium").textContent   = s.MEDIUM   ?? 0;
+  document.getElementById("s-low").textContent      = s.LOW      ?? 0;
+
+  // Top IPs
+  const topIPs     = data.top_ips || {};
+  const ipList     = document.getElementById("ip-list");
+  const ipEntries  = Object.entries(topIPs).sort((a,b) => b[1] - a[1]);
+  const maxIP      = ipEntries[0]?.[1] || 1;
+  document.getElementById("ip-count").textContent = `${ipEntries.length} IPs`;
+  if (ipEntries.length === 0) {
+    ipList.innerHTML = `<div class="empty" style="padding:20px">
+      <div class="empty-icon" style="font-size:24px">📡</div>No IP addresses</div>`;
+  } else {
+    ipList.innerHTML = ipEntries.map(([ip, count], i) => `
+      <div class="ip-row">
+        <span class="ip-rank">#${i+1}</span>
+        <span class="ip-addr">${escHtml(ip)}</span>
+        <div class="ip-bar-wrap">
+          <div class="ip-bar" style="width:${Math.round(count/maxIP*100)}%"></div>
+        </div>
+        <span class="ip-count">${count}</span>
+      </div>`).join("");
+  }
+
+  // Top types — exclude action + security types
+  const excluded   = new Set([...ACTION_TYPES, ...SECURITY_TYPES]);
+  const topTypes   = data.top_types || {};
+  const typeList   = document.getElementById("type-list");
+  const typeEntries = Object.entries(topTypes)
+    .filter(([t]) => !excluded.has(t))
+    .sort((a,b) => b[1] - a[1]);
+  const maxType = typeEntries[0]?.[1] || 1;
+  const TYPE_SEV = {
+    LOGIN_BRUTE_FORCE:"HIGH", TELNET_EXPLOIT:"CRITICAL", TELNET_SCAN:"HIGH",
+    TELNET_CMD:"HIGH", MQTT_EXPLOIT:"CRITICAL", MQTT_INJECTION:"HIGH",
+    MQTT_PUBLISH:"MEDIUM", MQTT_ATTACK:"MEDIUM", HTTP_SCAN:"LOW",
+    PATH_TRAVERSAL:"CRITICAL", XSS_ATTEMPT:"HIGH", SQL_INJECTION:"CRITICAL",
+    CMD_INJECTION:"CRITICAL", PORT_SCAN:"HIGH", EXPLOIT_ATTEMPT:"CRITICAL",
+    LOGIN_ATTEMPT:"MEDIUM", UNKNOWN_ACTIVITY:"LOW",
+  };
+  if (typeEntries.length === 0) {
+    typeList.innerHTML = `<div class="empty" style="padding:20px">
+      <div class="empty-icon" style="font-size:24px">📊</div>No data</div>`;
+  } else {
+    typeList.innerHTML = typeEntries.map(([type, count]) => {
+      const sev = TYPE_SEV[type] || "DEF";
+      return `
+        <div class="type-row">
+          <span class="type-name">${escHtml(type)}</span>
+          <div class="type-bar-wrap">
+            <div class="type-bar ${sev}" style="width:${Math.round(count/maxType*100)}%"></div>
+          </div>
+          <span class="type-count">${count}</span>
+        </div>`;
+    }).join("");
+  }
+}
+
+// ── Fetch stats ──────────────────────────────────────────
+async function loadStats() {
+  try {
+    const res  = await fetch(API + "/stats");
+    const data = await res.json();
+    updateStats(data);
+  } catch(e) { console.warn("Stats error:", e); }
+}
+
+// ── Fetch initial logs ───────────────────────────────────
+async function loadLogs() {
+  try {
+    const res  = await fetch(API + "/logs");
+    const data = await res.json();
+    allAttacks = []; allActions = []; allSecurity = [];
+    data.forEach(log => {
+      if      (isSecurity(log)) allSecurity.push(log);
+      else if (isAction(log))   allActions.push(log);
+      else                       allAttacks.push(log);
+    });
+    document.getElementById("tab-badge-attacks").textContent = allAttacks.length;
+    renderAttacks();
+    renderActions();
+    renderSecurity();
+  } catch(e) { console.warn("Logs error:", e); }
+}
+
+// ── Socket.IO (real-time) ────────────────────────────────
+const socket = io(API, { transports: ["websocket","polling"] });
+socket.on("connect",    () => console.log("✅ Socket connected"));
+socket.on("disconnect", () => console.warn("⚠️ Socket disconnected"));
+socket.on("new_log", (log) => {
+  dispatchLog(log);
+  loadStats();
+});
+
+// ── Init ─────────────────────────────────────────────────
+loadStats();
+loadLogs();
+setInterval(loadStats, 10000);
+</script>
+</body>
+</html>
